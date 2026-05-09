@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light" />
+    <title>微光故事 - 真实小人物</title>
+    <link rel="icon" href="/logo.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <!-- 独立登录页（默认隐藏，通过 JS 控制显示） -->
+    <div id="landingPage" class="landing-page" hidden>
+      <div class="landing-grid">
+        <div class="landing-hero">
+          <div class="landing-brand">
+            <img src="/logo.svg" alt="" width="48" height="48" />
+            <span class="landing-name">微光故事</span>
+          </div>
+          <h1 class="landing-title">每一个平凡的瞬间<br />都值得被看见</h1>
+          <p class="landing-desc">
+            在这里，没有宏大的叙事，只有真实的生活。记录你的微光时刻，发现世界的另一种温度。
+          </p>
+        </div>
+        <div class="landing-form-wrap">
+          <form id="landingAuthForm" class="landing-form">
+            <h2 class="form-title">欢迎回来</h2>
+            
+            <div class="segmented" role="tablist">
+              <button type="button" class="seg-btn" data-mode="login" aria-selected="true">登录</button>
+              <button type="button" class="seg-btn" data-mode="register" aria-selected="false">注册</button>
+            </div>
+
+            <div id="landingInputs" class="landing-inputs">
+              <input name="identifier" class="input input-lg" placeholder="用户名或邮箱" required autocomplete="username" />
+              <input name="password" class="input input-lg" type="password" placeholder="密码" required autocomplete="current-password" />
+              <div class="demo-account-hint">
+                <p><strong>测试账号：</strong> seed@example.com</p>
+              </div>
+            </div>
+
+            <button type="submit" class="btn primary full-width btn-lg">进入微光</button>
+            <p class="landing-hint">数据仅保存在本地浏览器</p>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <div id="app" hidden>
+      <header class="app-header" role="banner">
+        <nav class="nav" aria-label="主导航">
+          <div class="nav-left">
+            <a class="brand" href="#/">
+              <img class="brand-logo" src="/logo.svg" alt="" width="32" height="32" />
+              <span class="brand-name">微光故事</span>
+            </a>
+          </div>
+
+          <div class="nav-center">
+            <form id="searchForm" class="search" role="search" aria-label="搜索故事">
+              <input
+                id="searchInput"
+                name="q"
+                class="search-input"
+                type="search"
+                placeholder="搜索故事、作者…"
+                autocomplete="off"
+              />
+            </form>
+          </div>
+
+          <div class="nav-right">
+            <button id="composeBtn" class="btn primary" type="button">
+              <span class="icon">✍️</span> 发布
+            </button>
+            <button id="userBtn" class="avatar-btn" type="button" aria-haspopup="dialog" aria-label="个人菜单"></button>
+          </div>
+        </nav>
+      </header>
+
+      <div class="layout">
+        <!-- 左侧导航栏 -->
+        <aside id="leftSidebar" class="sidebar left-sidebar" aria-label="主菜单">
+          <nav class="side-nav">
+            <a href="#/" class="nav-item active">
+              <span class="icon">🏠</span> 首页
+            </a>
+            <a href="#/hot" class="nav-item">
+              <span class="icon">🔥</span> 热门
+            </a>
+            <button id="navCategoryBtn" class="nav-item" type="button">
+              <span class="icon">📂</span> 分类
+            </button>
+            <div id="categoryMenu" class="sub-menu" hidden>
+              <!-- 动态填充 -->
+            </div>
+          </nav>
+        </aside>
+
+        <!-- 中间内容区 -->
+        <main id="main" class="main" tabindex="-1">
+          <section class="feed-head">
+            <h1 id="pageTitle" class="page-title">最新故事</h1>
+            <div class="feed-filters">
+               <button id="sortNew" class="filter-btn active" type="button">最新</button>
+               <button id="sortHot" class="filter-btn" type="button">最热</button>
+               <button id="sortFollow" class="filter-btn" type="button">关注</button>
+            </div>
+          </section>
+
+          <div id="heroSection" class="hero" hidden>
+             <!-- 推荐内容插槽 -->
+          </div>
+
+          <section id="feed" class="feed" aria-label="故事列表"></section>
+          <div id="pagination" class="pagination" aria-label="分页"></div>
+
+          <section id="emptyState" class="empty" hidden>
+            <div class="empty-icon">📝</div>
+            <h2 class="empty-title">这里还没有故事</h2>
+            <p class="empty-sub">成为第一个分享真实生活的人。</p>
+            <button id="emptyComposeBtn" class="btn primary" type="button">发布第一篇</button>
+          </section>
+        </main>
+
+        <!-- 右侧辅助栏 -->
+        <aside id="rightSidebar" class="sidebar right-sidebar" aria-label="推荐信息">
+          <div class="panel">
+            <h2 class="panel-title">热门标签</h2>
+            <ul id="tagList" class="chip-list" role="list"></ul>
+          </div>
+
+          <div class="panel">
+            <h2 class="panel-title">推荐阅读</h2>
+            <div id="recCards" class="mini-list"></div>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="footer-bar" aria-label="底部信息">
+        <div class="footer-inner">
+          <div class="footer-links">
+            <a href="#/about">关于</a>
+            <span class="footer-sep">·</span>
+            <a href="#/privacy">隐私</a>
+            <span class="footer-sep">·</span>
+            <a href="#/help">帮助</a>
+          </div>
+          <div class="footer-copy">© <span id="year"></span> 微光故事</div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- 弹窗组件 -->
+    <dialog id="profileDialog" class="dialog" aria-label="个人资料">
+      <form method="dialog" class="dialog-inner">
+        <div class="dialog-head">
+          <h2 class="dialog-title">个人资料</h2>
+          <button class="icon-btn" value="cancel" formnovalidate aria-label="关闭">✕</button>
+        </div>
+        <div id="profileBody" class="dialog-body"></div>
+        <div class="dialog-foot">
+          <button id="logoutBtn" class="btn danger" type="button">退出登录</button>
+          <button id="profileSaveBtn" class="btn primary" value="submit">保存更改</button>
+        </div>
+      </form>
+    </dialog>
+
+    <dialog id="composerDialog" class="dialog dialog-wide" aria-label="发布故事">
+      <form method="dialog" class="dialog-inner">
+        <div class="dialog-head">
+          <h2 class="dialog-title">发布故事</h2>
+          <button class="icon-btn" value="cancel" formnovalidate aria-label="关闭">✕</button>
+        </div>
+
+        <div class="dialog-body composer-grid">
+          <div class="composer-main">
+            <input id="storyTitle" class="input input-lg" placeholder="请输入标题" maxlength="80" required />
+
+            <div id="composerNotice" class="form-notice" role="alert" hidden></div>
+            
+            <div class="toolbar">
+              <button class="tool-btn" type="button" data-tool="bold" aria-label="加粗"><b>B</b></button>
+              <button class="tool-btn" type="button" data-tool="italic" aria-label="斜体"><i>I</i></button>
+              <button class="tool-btn" type="button" data-tool="quote" aria-label="引用">❝</button>
+              <button class="tool-btn" type="button" data-tool="ul" aria-label="列表">•</button>
+              <button class="tool-btn" type="button" data-tool="h2" aria-label="标题">H2</button>
+              <div class="toolbar-right">
+                <span id="draftBadge" class="badge" hidden>草稿已存</span>
+                <button id="clearDraftBtn" class="text-btn" type="button">清空</button>
+              </div>
+            </div>
+
+            <textarea
+              id="storyContent"
+              class="textarea composer-area"
+              placeholder="写下你的真实故事…"
+              required
+            ></textarea>
+          </div>
+
+          <div class="composer-sidebar">
+            <div class="composer-group">
+              <label class="composer-label">分类</label>
+              <select id="storyCategory" class="select" required></select>
+            </div>
+
+            <div class="composer-group">
+              <label class="composer-label">标签</label>
+              <input id="storyTags" class="input" placeholder="添加标签..." />
+            </div>
+
+            <div class="composer-group">
+              <label class="composer-label">配图</label>
+              <label class="upload-btn full-width">
+                <span class="icon">📷</span> 添加图片
+                <input id="storyImages" type="file" accept="image/*" multiple hidden />
+              </label>
+            </div>
+
+            <div id="imagePreview" class="image-preview" aria-label="图片预览"></div>
+          </div>
+        </div>
+
+        <div class="dialog-foot">
+          <button id="storySubmitBtn" class="btn primary" value="submit">发布</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
