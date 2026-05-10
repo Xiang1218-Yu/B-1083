@@ -27,6 +27,11 @@ import { compressImageToDataUrl } from "./crypto.js";
 import { debounce, escapeHtml } from "./storage.js";
 import { normalizeTags, snippetFromText } from "./format.js";
 import { el, toast, renderStoryCard, renderMiniCard, mountLazyImages, confirmDialog } from "./ui.js";
+import {
+  renderNotificationCenter,
+  renderNotificationIcon,
+} from "./notificationComponents.js";
+import { mockWebSocket, NOTIFICATION_TYPES } from "./mockWebSocket.js";
 
 const seedReady = ensureSeedData();
 
@@ -76,6 +81,7 @@ const dom = {
   draftBadge: document.getElementById("draftBadge"),
   clearDraftBtn: document.getElementById("clearDraftBtn"),
   storySubmitBtn: document.getElementById("storySubmitBtn"),
+  notificationIconContainer: document.getElementById("notificationIconContainer"),
 };
 
 dom.year.textContent = String(new Date().getFullYear());
@@ -90,6 +96,10 @@ const state = {
   page: 1,
   pageSize: 3,
 };
+
+// 通知系统全局状态
+let notificationIconComponent = null;
+let notificationCenterComponent = null;
 
 function viewer() {
   const s = getSession();
@@ -111,6 +121,7 @@ function parseHash() {
   const parts = path.split("/").filter(Boolean);
   if (!parts.length) return { name: "home" };
   if (parts[0] === "hot") return { name: "hot" };
+  if (parts[0] === "notifications") return { name: "notifications" };
   if (parts[0] === "u" && parts[1]) return { name: "user", userId: parts[1] };
   if (parts[0] === "s" && parts[1]) return { name: "story", storyId: parts[1] };
   if (parts[0] === "about") return { name: "about" };
@@ -417,6 +428,20 @@ function openProfileDialog(userId) {
         const following2 = new Set(meFull2?.following || []);
         const on = !following2.has(u.id);
         followUser(me2.id, u.id, on);
+        // 如果是新关注（取消关注不通知），发送关注通知
+        if (on) {
+          mockWebSocket.pushNotification({
+            type: NOTIFICATION_TYPES.FOLLOW,
+            toUserId: u.id,
+            fromUserId: me2.id,
+          });
+          // 同时也发送新粉丝通知
+          mockWebSocket.pushNotification({
+            type: NOTIFICATION_TYPES.NEW_FOLLOWER,
+            toUserId: u.id,
+            fromUserId: me2.id,
+          });
+        }
         toast({ title: on ? "已关注" : "已取消关注", desc: on ? `将优先看到 ${u.displayName} 的更新。` : "" });
         dom.profileDialog.close();
         render();
@@ -599,16 +624,21 @@ dom.landingAuthForm.addEventListener("submit", async (e) => {
   
   try {
     await seedReady;
+    let user;
     if (mode === "login") {
-      await login({ identifier: formData.get("identifier"), password: formData.get("password") });
+      user = await login({ identifier: formData.get("identifier"), password: formData.get("password") });
       toast({ title: "登录成功" });
     } else {
-      await register({ 
+      user = await register({ 
         username: formData.get("username"), 
         email: formData.get("email"), 
         password: formData.get("password") 
       });
       toast({ title: "注册成功" });
+    }
+    // 登录/注册成功后连接 WebSocket
+    if (user) {
+      mockWebSocket.connect(user.id);
     }
     render();
   } catch (err) {
@@ -650,6 +680,29 @@ function render() {
   if (state.sort === "new") dom.sortNew.classList.add("active");
   if (state.sort === "hot") dom.sortHot.classList.add("active");
   if (state.sort === "follow") dom.sortFollow.classList.add("active");
+
+  // 更新通知图标
+  if (me) {
+    if (!notificationIconComponent) {
+      notificationIconComponent = renderNotificationIcon(me.id, () => {
+        location.hash = "#/notifications";
+      });
+      dom.notificationIconContainer.innerHTML = "";
+      dom.notificationIconContainer.appendChild(notificationIconComponent.element);
+    } else {
+      notificationIconComponent.updateBadge();
+    }
+  } else {
+    dom.notificationIconContainer.innerHTML = "";
+    notificationIconComponent = null;
+  }
+
+  // 更新左侧导航栏激活状态
+  const notifNav = dom.sidebar.querySelector('a.nav-item[href="#/notifications"]');
+  [homeNav, hotNav, notifNav].forEach(n => n?.classList.remove("active"));
+  if (state.route.name === "notifications") notifNav?.classList.add("active");
+  else if (state.route.name === "hot") hotNav?.classList.add("active");
+  else if (state.route.name === "home") homeNav?.classList.add("active");
 
   const stories = listStories();
   const tagCounts = computeTagCounts(stories);
@@ -729,6 +782,13 @@ function render() {
   }
 
   // 路由处理
+  if (state.route.name === "notifications") {
+    dom.pageTitle.textContent = "通知中心";
+    dom.heroSection.hidden = true;
+    renderNotificationCenterPage(me);
+    return;
+  }
+
   if (state.route.name === "user" && state.route.userId) {
     dom.pageTitle.textContent = "个人主页";
     dom.heroSection.hidden = true;
@@ -786,16 +846,74 @@ function render() {
     const isBookmarked = me ? s.bookmarks.includes(me.id) : false;
     dom.feed.appendChild(renderStoryCard({
       story: s, viewer: me, isLiked, isBookmarked,
-      onLike: (id) => { try { toggleLike(id, requireLogin().id); render(); } catch(e){ toast({title: e.message}) } },
-      onBookmark: (id) => { try { toggleBookmark(id, requireLogin().id); render(); } catch(e){ toast({title: e.message}) } },
+      onLike: (id) => {
+        try {
+          const currentUser = requireLogin();
+          const wasLiked = s.likes.includes(currentUser.id);
+          toggleLike(id, currentUser.id);
+          // 如果是新点赞（取消点赞不通知），发送通知
+          if (!wasLiked && s.userId !== currentUser.id) {
+            mockWebSocket.pushNotification({
+              type: NOTIFICATION_TYPES.LIKE,
+              toUserId: s.userId,
+              fromUserId: currentUser.id,
+              storyId: s.id,
+              storyTitle: s.title,
+            });
+          }
+          render();
+        } catch(e){ toast({title: e.message}) }
+      },
+      onBookmark: (id) => {
+        try {
+          const currentUser = requireLogin();
+          const wasBookmarked = s.bookmarks.includes(currentUser.id);
+          toggleBookmark(id, currentUser.id);
+          // 如果是新收藏（取消收藏不通知），发送通知
+          if (!wasBookmarked && s.userId !== currentUser.id) {
+            mockWebSocket.pushNotification({
+              type: NOTIFICATION_TYPES.BOOKMARK,
+              toUserId: s.userId,
+              fromUserId: currentUser.id,
+              storyId: s.id,
+              storyTitle: s.title,
+            });
+          }
+          render();
+        } catch(e){ toast({title: e.message}) }
+      },
       onShare: (id) => shareStoryLink({ storyId: id, title: s.title }),
       onTag: (t) => setFilter({ tag: t }),
       onAuthor: (uid) => location.hash = "#/u/" + uid,
-      onComment: (id, body) => { try { addComment(id, requireLogin().id, body); render(); } catch(e){ toast({title: e.message}) } },
+      onComment: (id, body) => {
+        try {
+          const currentUser = requireLogin();
+          addComment(id, currentUser.id, body);
+          // 发送评论通知
+          if (s.userId !== currentUser.id) {
+            mockWebSocket.pushNotification({
+              type: NOTIFICATION_TYPES.COMMENT,
+              toUserId: s.userId,
+              fromUserId: currentUser.id,
+              storyId: s.id,
+              storyTitle: s.title,
+              commentContent: body,
+            });
+          }
+          render();
+        } catch(e){ toast({title: e.message}) }
+      },
       onDeleteComment: (sid, cid) => { deleteComment(sid, cid, me.id); render(); }
     }));
   }
   mountLazyImages(dom.feed);
+
+  // 通知中心页面不显示分页
+  if (state.route.name === "notifications") {
+    dom.pagination.innerHTML = "";
+    dom.pagination.hidden = true;
+    return;
+  }
 
   dom.pagination.innerHTML = "";
   dom.pagination.hidden = !(feedStories.length > 0 && totalPages > 1);
@@ -886,6 +1004,23 @@ function computeRecommended({ stories, viewer, seed }) {
   return scored.sort((a, b) => b.score - a.score).map((x) => x.s).slice(0, 8);
 }
 
+/**
+ * 渲染通知中心页面
+ * @param {Object} me - 当前用户对象
+ */
+function renderNotificationCenterPage(me) {
+  dom.feed.innerHTML = "";
+  dom.empty.hidden = true;
+
+  notificationCenterComponent = renderNotificationCenter(me.id, {
+    onNotificationChange: () => {
+      // 通知变化时重新渲染，更新导航栏角标
+      render();
+    },
+  });
+  dom.feed.appendChild(notificationCenterComponent.element);
+}
+
 function renderUserPage(userId, { stories, viewer }) {
   const u = publicUser(findUserById(userId));
   if (!u) {
@@ -936,6 +1071,20 @@ function renderUserPage(userId, { stories, viewer }) {
                   const me = requireLogin();
                   const on = !isFollowing;
                   followUser(me.id, userId, on);
+                  // 如果是新关注（取消关注不通知），发送关注通知
+                  if (on) {
+                    mockWebSocket.pushNotification({
+                      type: NOTIFICATION_TYPES.FOLLOW,
+                      toUserId: userId,
+                      fromUserId: me.id,
+                    });
+                    // 同时也发送新粉丝通知
+                    mockWebSocket.pushNotification({
+                      type: NOTIFICATION_TYPES.NEW_FOLLOWER,
+                      toUserId: userId,
+                      fromUserId: me.id,
+                    });
+                  }
                   toast({ title: on ? "已关注" : "已取消关注", desc: on ? "关注后可在“关注”排序中查看。" : "" });
                   render();
                 } catch (e) {
@@ -1044,6 +1193,10 @@ dom.logoutBtn.addEventListener("click", async () => {
   const ok = await confirmDialog("确定退出登录吗？");
   if (!ok) return;
   clearSession();
+  // 退出登录时断开 WebSocket 并重置通知状态
+  mockWebSocket.disconnect();
+  notificationIconComponent = null;
+  notificationCenterComponent = null;
   dom.profileDialog.close();
   render();
   toast({ title: "已退出登录", desc: "本地会话已清除。" });
@@ -1180,10 +1333,68 @@ dom.composerDialog.querySelector("form").addEventListener("submit", async (e) =>
 
 window.addEventListener("hashchange", () => setRoute(parseHash()));
 
+/**
+ * 监听 WebSocket 通知事件
+ * 当收到新通知时，更新通知图标和通知中心页面
+ */
+mockWebSocket.on("notification", (notification) => {
+  const me = viewer();
+  // 只处理发给当前用户的通知
+  if (me && notification.toUserId === me.id) {
+    // 重新渲染以更新通知图标角标
+    // 如果当前不在通知中心页面，直接调用 render
+    if (state.route.name !== "notifications") {
+      render();
+    } else if (notificationCenterComponent) {
+      // 在通知中心页面，刷新列表同时更新角标
+      notificationCenterComponent.refresh();
+      if (notificationIconComponent) {
+        notificationIconComponent.updateBadge();
+      }
+    }
+    // 显示 toast 提示新通知
+    const msg = formatNotificationMessageForToast(notification);
+    if (msg) {
+      toast({
+        title: "新通知",
+        desc: msg,
+        timeoutMs: 4000,
+      });
+    }
+  }
+});
+
+/**
+ * 格式化通知消息用于 toast 显示（精简版）
+ */
+function formatNotificationMessageForToast(notification) {
+  const fromUser = publicUser(findUserById(notification.fromUserId));
+  const userName = fromUser?.displayName || "有人";
+
+  switch (notification.type) {
+    case NOTIFICATION_TYPES.LIKE:
+      return `${userName} 赞了你的故事`;
+    case NOTIFICATION_TYPES.COMMENT:
+      return `${userName} 评论了你的故事`;
+    case NOTIFICATION_TYPES.BOOKMARK:
+      return `${userName} 收藏了你的故事`;
+    case NOTIFICATION_TYPES.FOLLOW:
+    case NOTIFICATION_TYPES.NEW_FOLLOWER:
+      return `${userName} 关注了你`;
+    default:
+      return null;
+  }
+}
+
 seedReady.finally(() => {
   const r = parseHash();
   state.route = r;
-  if (!viewer() && !["about", "privacy", "help"].includes(r.name)) {
+  const me = viewer();
+  // 如果用户已经登录，自动连接 WebSocket
+  if (me) {
+    mockWebSocket.connect(me.id);
+  }
+  if (!me && !["about", "privacy", "help"].includes(r.name)) {
     dom.landing.dataset.mode = "login";
     renderLoginPage();
     return;
