@@ -27,6 +27,23 @@ import { compressImageToDataUrl } from "./crypto.js";
 import { debounce, escapeHtml } from "./storage.js";
 import { normalizeTags, snippetFromText } from "./format.js";
 import { el, toast, renderStoryCard, renderMiniCard, mountLazyImages, confirmDialog } from "./ui.js";
+import {
+  connectNotificationClient,
+  disconnectNotificationClient,
+  onNotification,
+  sendNotificationToUser,
+} from "./notificationClient.js";
+import {
+  addNotification,
+  NOTIFICATION_TYPES,
+} from "./notificationStore.js";
+import {
+  renderBellButton,
+  refreshBellBadge,
+  closeDropdown,
+  renderNotificationCenter,
+  renderNotificationToast,
+} from "./notificationComponents.js";
 
 const seedReady = ensureSeedData();
 
@@ -76,6 +93,8 @@ const dom = {
   draftBadge: document.getElementById("draftBadge"),
   clearDraftBtn: document.getElementById("clearDraftBtn"),
   storySubmitBtn: document.getElementById("storySubmitBtn"),
+  notificationBellWrap: document.getElementById("notificationBellWrap"),
+  notificationBellSlot: document.getElementById("notificationBellSlot"),
 };
 
 dom.year.textContent = String(new Date().getFullYear());
@@ -105,12 +124,25 @@ function requireLogin() {
   throw new Error("需要登录");
 }
 
+function dispatchNotification({ toUserId, fromUserId, type, storyId, storyTitle, commentBody }) {
+  const n = addNotification({ toUserId, fromUserId, type, storyId, storyTitle, commentBody });
+  sendNotificationToUser(toUserId, {
+    id: n.id,
+    type,
+    fromUserId,
+    storyId: storyId || null,
+    storyTitle: storyTitle || null,
+    commentBody: commentBody || null,
+  });
+}
+
 function parseHash() {
   const raw = location.hash || "#/";
   const path = raw.replace(/^#/, "");
   const parts = path.split("/").filter(Boolean);
   if (!parts.length) return { name: "home" };
   if (parts[0] === "hot") return { name: "hot" };
+  if (parts[0] === "notifications") return { name: "notifications" };
   if (parts[0] === "u" && parts[1]) return { name: "user", userId: parts[1] };
   if (parts[0] === "s" && parts[1]) return { name: "story", storyId: parts[1] };
   if (parts[0] === "about") return { name: "about" };
@@ -417,6 +449,13 @@ function openProfileDialog(userId) {
         const following2 = new Set(meFull2?.following || []);
         const on = !following2.has(u.id);
         followUser(me2.id, u.id, on);
+        if (on) {
+          dispatchNotification({
+            toUserId: u.id,
+            fromUserId: me2.id,
+            type: NOTIFICATION_TYPES.FOLLOW,
+          });
+        }
         toast({ title: on ? "已关注" : "已取消关注", desc: on ? `将优先看到 ${u.displayName} 的更新。` : "" });
         dom.profileDialog.close();
         render();
@@ -602,6 +641,8 @@ dom.landingAuthForm.addEventListener("submit", async (e) => {
     if (mode === "login") {
       await login({ identifier: formData.get("identifier"), password: formData.get("password") });
       toast({ title: "登录成功" });
+      const me = viewer();
+      if (me) connectNotificationClient(me.id);
     } else {
       await register({ 
         username: formData.get("username"), 
@@ -609,6 +650,8 @@ dom.landingAuthForm.addEventListener("submit", async (e) => {
         password: formData.get("password") 
       });
       toast({ title: "注册成功" });
+      const me = viewer();
+      if (me) connectNotificationClient(me.id);
     }
     render();
   } catch (err) {
@@ -630,15 +673,28 @@ function render() {
 
   const homeNav = dom.sidebar.querySelector('a.nav-item[href="#/"]');
   const hotNav = dom.sidebar.querySelector('a.nav-item[href="#/hot"]');
+  const notifNav = dom.sidebar.querySelector('a.nav-item[href="#/notifications"]');
   homeNav?.classList.remove("active");
   hotNav?.classList.remove("active");
+  notifNav?.classList.remove("active");
   if (state.route.name === "hot") hotNav?.classList.add("active");
+  else if (state.route.name === "notifications") notifNav?.classList.add("active");
   else if (state.route.name === "home") homeNav?.classList.add("active");
 
   // 更新用户信息区
   if (me) {
     dom.userBtn.style.backgroundImage = me.avatarDataUrl ? `url(${me.avatarDataUrl})` : "none";
     dom.userBtn.textContent = me.avatarDataUrl ? "" : me.displayName[0].toUpperCase();
+
+    if (dom.notificationBellWrap) {
+      dom.notificationBellWrap.hidden = false;
+      if (!dom.notificationBellSlot.querySelector(".bell-btn")) {
+        dom.notificationBellSlot.innerHTML = "";
+        dom.notificationBellSlot.appendChild(renderBellButton(me.id));
+      } else {
+        refreshBellBadge(me.id);
+      }
+    }
   } else {
     dom.userBtn.textContent = "登录";
     dom.userBtn.style.background = "var(--primary)";
@@ -729,6 +785,19 @@ function render() {
   }
 
   // 路由处理
+  if (state.route.name === "notifications") {
+    dom.pageTitle.textContent = "通知中心";
+    dom.heroSection.hidden = true;
+    dom.feed.innerHTML = "";
+    dom.pagination.innerHTML = "";
+    dom.pagination.hidden = true;
+    dom.empty.hidden = true;
+    if (me) {
+      dom.feed.appendChild(renderNotificationCenter(me.id));
+    }
+    return;
+  }
+
   if (state.route.name === "user" && state.route.userId) {
     dom.pageTitle.textContent = "个人主页";
     dom.heroSection.hidden = true;
@@ -786,12 +855,60 @@ function render() {
     const isBookmarked = me ? s.bookmarks.includes(me.id) : false;
     dom.feed.appendChild(renderStoryCard({
       story: s, viewer: me, isLiked, isBookmarked,
-      onLike: (id) => { try { toggleLike(id, requireLogin().id); render(); } catch(e){ toast({title: e.message}) } },
-      onBookmark: (id) => { try { toggleBookmark(id, requireLogin().id); render(); } catch(e){ toast({title: e.message}) } },
+      onLike: (id) => {
+        try {
+          const me2 = requireLogin();
+          const wasLiked = s.likes.includes(me2.id);
+          toggleLike(id, me2.id);
+          if (!wasLiked && s.userId !== me2.id) {
+            dispatchNotification({
+              toUserId: s.userId,
+              fromUserId: me2.id,
+              type: NOTIFICATION_TYPES.LIKE,
+              storyId: s.id,
+              storyTitle: s.title,
+            });
+          }
+          render();
+        } catch(e){ toast({title: e.message}) }
+      },
+      onBookmark: (id) => {
+        try {
+          const me2 = requireLogin();
+          const wasBookmarked = s.bookmarks.includes(me2.id);
+          toggleBookmark(id, me2.id);
+          if (!wasBookmarked && s.userId !== me2.id) {
+            dispatchNotification({
+              toUserId: s.userId,
+              fromUserId: me2.id,
+              type: NOTIFICATION_TYPES.BOOKMARK,
+              storyId: s.id,
+              storyTitle: s.title,
+            });
+          }
+          render();
+        } catch(e){ toast({title: e.message}) }
+      },
       onShare: (id) => shareStoryLink({ storyId: id, title: s.title }),
       onTag: (t) => setFilter({ tag: t }),
       onAuthor: (uid) => location.hash = "#/u/" + uid,
-      onComment: (id, body) => { try { addComment(id, requireLogin().id, body); render(); } catch(e){ toast({title: e.message}) } },
+      onComment: (id, body) => {
+        try {
+          const me2 = requireLogin();
+          addComment(id, me2.id, body);
+          if (s.userId !== me2.id) {
+            dispatchNotification({
+              toUserId: s.userId,
+              fromUserId: me2.id,
+              type: NOTIFICATION_TYPES.COMMENT,
+              storyId: s.id,
+              storyTitle: s.title,
+              commentBody: body,
+            });
+          }
+          render();
+        } catch(e){ toast({title: e.message}) }
+      },
       onDeleteComment: (sid, cid) => { deleteComment(sid, cid, me.id); render(); }
     }));
   }
@@ -936,7 +1053,14 @@ function renderUserPage(userId, { stories, viewer }) {
                   const me = requireLogin();
                   const on = !isFollowing;
                   followUser(me.id, userId, on);
-                  toast({ title: on ? "已关注" : "已取消关注", desc: on ? "关注后可在“关注”排序中查看。" : "" });
+                  if (on) {
+                    dispatchNotification({
+                      toUserId: userId,
+                      fromUserId: me.id,
+                      type: NOTIFICATION_TYPES.FOLLOW,
+                    });
+                  }
+                  toast({ title: on ? "已关注" : "已取消关注", desc: on ? "关注后可在'关注'排序中查看。" : "" });
                   render();
                 } catch (e) {
                   toast({ title: "操作失败", desc: e.message });
@@ -1043,8 +1167,10 @@ dom.emptyComposeBtn.addEventListener("click", () => {
 dom.logoutBtn.addEventListener("click", async () => {
   const ok = await confirmDialog("确定退出登录吗？");
   if (!ok) return;
+  disconnectNotificationClient();
   clearSession();
   dom.profileDialog.close();
+  if (dom.notificationBellWrap) dom.notificationBellWrap.hidden = true;
   render();
   toast({ title: "已退出登录", desc: "本地会话已清除。" });
 });
@@ -1183,10 +1309,27 @@ window.addEventListener("hashchange", () => setRoute(parseHash()));
 seedReady.finally(() => {
   const r = parseHash();
   state.route = r;
-  if (!viewer() && !["about", "privacy", "help"].includes(r.name)) {
+  const me = viewer();
+  if (!me && !["about", "privacy", "help"].includes(r.name)) {
     dom.landing.dataset.mode = "login";
     renderLoginPage();
     return;
   }
+  if (me) connectNotificationClient(me.id);
   setRoute(r);
+});
+
+const notifUnsub = onNotification((payload) => {
+  const me = viewer();
+  if (!me) return;
+  renderNotificationToast(payload);
+  refreshBellBadge(me.id);
+});
+
+document.addEventListener("click", (e) => {
+  const bellWrap = document.getElementById("notificationBellWrap");
+  const dropdown = document.getElementById("notificationDropdown");
+  if (!bellWrap || !dropdown) return;
+  if (dropdown.hidden) return;
+  if (!bellWrap.contains(e.target)) closeDropdown();
 });
