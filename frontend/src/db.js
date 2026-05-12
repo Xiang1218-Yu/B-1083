@@ -7,6 +7,7 @@ const STORIES_KEY = "stories";
 const SESSION_KEY = "session";
 const PREFS_KEY = "prefs";
 const DRAFT_KEY = "draft";
+const NOTIFICATIONS_KEY = "notifications";
 
 const SEED_USER_ID = "u_seed";
 const SEED_SALT = "seed";
@@ -358,4 +359,79 @@ export function mutateStory(storyId, mutator) {
   stories[idx] = s;
   setStories(stories);
   return s;
+}
+
+export const NOTIFICATION_TYPES = {
+  LIKE: "like",
+  BOOKMARK: "bookmark",
+  COMMENT: "comment",
+  FOLLOW: "follow",
+  NEW_FOLLOWER: "newFollower",
+};
+
+function getNotifications() {
+  return readJson(NOTIFICATIONS_KEY, []);
+}
+
+function setNotifications(notifications) {
+  writeJson(NOTIFICATIONS_KEY, notifications);
+}
+
+export function createNotification({ type, fromUserId, toUserId, storyId, commentId, content }) {
+  const notifications = getNotifications();
+  const notification = {
+    id: uid("n"),
+    type,
+    fromUserId,
+    toUserId,
+    storyId: storyId || null,
+    commentId: commentId || null,
+    content: content || null,
+    isRead: false,
+    createdAt: nowIso(),
+  };
+  notifications.unshift(notification);
+  setNotifications(notifications);
+  return notification;
+}
+
+export function getUserNotifications(userId) {
+  const notifications = getNotifications();
+  return notifications.filter((n) => n.toUserId === userId);
+}
+
+export function getUnreadCount(userId) {
+  const notifications = getNotifications();
+  return notifications.filter((n) => n.toUserId === userId && !n.isRead).length;
+}
+
+export function markNotificationAsRead(notificationId) {
+  const notifications = getNotifications();
+  const idx = notifications.findIndex((n) => n.id === notificationId);
+  if (idx < 0) return null;
+  notifications[idx].isRead = true;
+  setNotifications(notifications);
+  return notifications[idx];
+}
+
+export function markAllNotificationsAsRead(userId) {
+  const notifications = getNotifications();
+  notifications.forEach((n) => {
+    if (n.toUserId === userId) {
+      n.isRead = true;
+    }
+  });
+  setNotifications(notifications);
+}
+
+export function deleteNotification(notificationId) {
+  const notifications = getNotifications();
+  const filtered = notifications.filter((n) => n.id !== notificationId);
+  setNotifications(filtered);
+}
+
+export function clearAllNotifications(userId) {
+  const notifications = getNotifications();
+  const filtered = notifications.filter((n) => n.toUserId !== userId);
+  setNotifications(filtered);
 }
