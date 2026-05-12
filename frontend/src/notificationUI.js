@@ -119,7 +119,7 @@ export function renderNotificationList(notifications, options = {}) {
   return list;
 }
 
-export function renderNotificationCenter(userId, options = {}) {
+export function renderNotificationCenter(userId, options = {}, notifications = null) {
   const container = el("div", { class: "notification-center" });
 
   const header = el("div", { class: "notification-header" }, [
@@ -160,7 +160,7 @@ export function renderNotificationCenter(userId, options = {}) {
     el(
       "button",
       {
-        class: "notification-tab active",
+        class: "notification-tab",
         type: "button",
         dataset: { tab: "all" },
         onclick: () => options.onTabChange?.("all"),
@@ -180,9 +180,9 @@ export function renderNotificationCenter(userId, options = {}) {
   ]);
 
   const listContainer = el("div", { class: "notification-list-container" });
-  const notifications = notificationService.getNotifications(userId);
+  const finalNotifications = notifications || notificationService.getNotifications(userId);
   listContainer.appendChild(
-    renderNotificationList(notifications, {
+    renderNotificationList(finalNotifications, {
       onNotificationClick: options.onNotificationClick,
       onNotificationDelete: options.onNotificationDelete,
     })
@@ -289,24 +289,28 @@ export class NotificationUI {
     }
 
     this.container.innerHTML = "";
-    const center = renderNotificationCenter(this.userId, {
-      onTabChange: (tab) => {
-        this.currentTab = tab;
-        this.refreshCenter();
+    const center = renderNotificationCenter(
+      this.userId,
+      {
+        onTabChange: (tab) => {
+          this.currentTab = tab;
+          this.refreshCenter();
+        },
+        onMarkAllRead: () => {
+          this.refreshCenter();
+        },
+        onClearAll: () => {
+          this.refreshCenter();
+        },
+        onNotificationClick: (notification) => {
+          this.handleNotificationClick(notification);
+        },
+        onNotificationDelete: () => {
+          this.refreshCenter();
+        },
       },
-      onMarkAllRead: () => {
-        this.refreshCenter();
-      },
-      onClearAll: () => {
-        this.refreshCenter();
-      },
-      onNotificationClick: (notification) => {
-        this.handleNotificationClick(notification);
-      },
-      onNotificationDelete: () => {
-        this.refreshCenter();
-      },
-    });
+      notifications
+    );
 
     this.container.appendChild(center);
 
